@@ -1,0 +1,54 @@
+name: Build mod from ZIP
+on:
+  push:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+
+      - name: Unzip
+        id: zip
+        run: |
+          ZIP=""
+          while IFS= read -r f; do
+            if [ -n "$f" ] && [ -f "$f" ]; then ZIP="$f"; break; fi
+          done < <(git -c core.quotePath=false log --name-only --pretty=format: -- '*.zip')
+          if [ -z "$ZIP" ]; then
+            echo "::warning::ZIP не найден. Загрузи архив мода в репозиторий."
+            exit 0
+          fi
+          echo "Архив: $ZIP"
+          unzip -o -q "$ZIP" -d unpacked
+          SETTINGS=$(find unpacked -name settings.gradle -not -path '*/__MACOSX/*' | head -n 1)
+          if [ -z "$SETTINGS" ]; then echo "::error::В архиве нет settings.gradle"; exit 1; fi
+          echo "dir=$(dirname "$SETTINGS")" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/setup-java@v5
+        if: steps.zip.outputs.dir
+        with:
+          distribution: temurin
+          java-version: '25'
+
+      - uses: gradle/actions/setup-gradle@v6
+        if: steps.zip.outputs.dir
+        with:
+          gradle-version: '9.9.4'
+
+      - name: Build
+        if: steps.zip.outputs.dir
+        run: gradle -p "${{ steps.zip.outputs.dir }}" build --no-daemon --stacktrace
+
+      - uses: actions/upload-artifact@v7
+        if: steps.zip.outputs.dir
+        with:
+          name: aicompanion-mod
+          path: ${{ steps.zip.outputs.dir }}/build/libs/*.jar
+          if-no-files-found: error
